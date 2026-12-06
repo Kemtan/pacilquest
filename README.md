@@ -22,3 +22,8 @@ Menampilkan daftar matkul beserta jumlah soal yang tersedia.
 Penilaian dihitung berdasarkan kecepatan menjawab (`src/scoring.py`):
 - Jawaban benar: `500` poin dasar + bonus kecepatan hingga `+500` poin sesuai sisa waktu.
 - Jawaban salah atau melewati batas waktu: `0` poin.
+
+## Leaderboard
+
+### `!pq leaderboard [matkul]` (alias: `!pq lb`)
+Menampilkan top 10 skor pemain di server (keseluruhan atau per matkul tertentu). Data skor disimpan di `data/leaderboard.json` melalui `src/leaderboard.py`.
