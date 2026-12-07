@@ -6,18 +6,8 @@ import time
 import discord
 from discord.ext import commands
 
+import config
 import db
-
-# ---------- pengaturan ----------
-MAX_PLAYERS = 4          # termasuk host
-DEFAULT_QUESTIONS = 10
-MAX_QUESTIONS = 50
-INVITE_TIMEOUT = 60      # detik untuk menerima undangan
-VIEW_WINDOW = 15         # detik untuk klik "Lihat soal" setelah soal diposting
-QUESTION_TIME = 20       # detik untuk menjawab, dihitung sejak pemain membuka soal
-MAX_POINTS = 1000        # jawab benar secepat kilat
-MIN_POINTS = 500         # jawab benar di detik terakhir
-BETWEEN_ROUNDS = 4       # jeda antar soal
 
 LETTERS = "ABCD"
 MENTION_RE = re.compile(r"<@[!&]?\d+>")
@@ -28,7 +18,7 @@ USAGE = (
     "`!pq play <matkul> [| <paket|all> [| <jumlah soal>]] @lawan1 @lawan2 ...`\n"
     "Contoh: `!pq play DDP | UAS 2023 | 10 @budi @sari`\n"
     "Tanpa tag = latihan sendiri. Maksimal "
-    f"{MAX_PLAYERS} pemain termasuk kamu."
+    f"{config.MAX_PLAYERS} pemain termasuk kamu."
 )
 
 games = {}         # channel_id -> Game
@@ -37,8 +27,8 @@ busy_users = set() # user yang sedang ada di sesi
 
 def points_for(elapsed):
     """Ala Quizizz: makin cepat makin tinggi, MAX_POINTS -> MIN_POINTS."""
-    ratio = min(max(elapsed / QUESTION_TIME, 0), 1)
-    return round(MAX_POINTS - (MAX_POINTS - MIN_POINTS) * ratio)
+    ratio = min(max(elapsed / config.QUESTION_TIME, 0), 1)
+    return round(config.MAX_POINTS - (config.MAX_POINTS - config.MIN_POINTS) * ratio)
 
 
 async def record_results(guild_id, players):
@@ -69,14 +59,14 @@ class Game:
 # ---------- undangan ----------
 class InviteView(discord.ui.View):
     def __init__(self, host, invited):
-        super().__init__(timeout=INVITE_TIMEOUT)
+        super().__init__(timeout=config.INVITE_TIMEOUT)
         self.host = host
         self.invited = {m.id: m for m in invited}
         self.accepted = {}
         self.declined = set()
         self.done = asyncio.Event()
         self.message = None
-        self.expires = int(time.time()) + INVITE_TIMEOUT
+        self.expires = int(time.time()) + config.INVITE_TIMEOUT
 
     def embed(self):
         lines = []
@@ -144,7 +134,7 @@ class Round:
 
     def question_embed(self, uid):
         s = self.soal
-        deadline = int(self.opened_wall[uid] + QUESTION_TIME)
+        deadline = int(self.opened_wall[uid] + config.QUESTION_TIME)
         options = "\n".join(
             f"**{l}.** {s['opsi_' + l.lower()]}" for l in LETTERS
         )
@@ -168,7 +158,7 @@ class Round:
             return
 
         elapsed = time.monotonic() - self.opened[uid]
-        if self.closed or elapsed > QUESTION_TIME:
+        if self.closed or elapsed > config.QUESTION_TIME:
             self.answers[uid] = (None, 0)
             text = "⏰ Waktu habis."
         else:
@@ -253,7 +243,7 @@ class OpenView(discord.ui.View):
 
 class AnswerView(discord.ui.View):
     def __init__(self, rnd):
-        super().__init__(timeout=QUESTION_TIME + 10)
+        super().__init__(timeout=config.QUESTION_TIME + 10)
         self.rnd = rnd
         for letter in LETTERS:
             button = discord.ui.Button(
@@ -295,14 +285,16 @@ async def run_game(ctx, game, participants, soal_list):
             description=(
                 f"**{soal['matkul']}** › {soal['paket']} › no {soal['nomor']}\n\n"
                 f"Klik **Lihat soal** untuk membuka soalmu secara privat. "
-                f"Waktumu {QUESTION_TIME} detik sejak soal dibuka."
+                f"Waktumu {config.QUESTION_TIME} detik sejak soal dibuka."
             ),
             color=discord.Color.blurple(),
         )
         msg = await ctx.send(embed=intro, view=view)
 
         try:
-            await asyncio.wait_for(rnd.done.wait(), timeout=VIEW_WINDOW + QUESTION_TIME)
+            await asyncio.wait_for(
+                rnd.done.wait(), timeout=config.VIEW_WINDOW + config.QUESTION_TIME
+            )
         except asyncio.TimeoutError:
             pass
 
@@ -321,7 +313,7 @@ async def run_game(ctx, game, participants, soal_list):
 
         await msg.edit(embed=rnd.result_embed(), view=None)
         if i < total:
-            await asyncio.sleep(BETWEEN_ROUNDS)
+            await asyncio.sleep(config.BETWEEN_ROUNDS)
 
     game.round = None
 
@@ -365,8 +357,8 @@ def setup(bot):
                 continue
             invited.append(m)
 
-        if len(invited) + 1 > MAX_PLAYERS:
-            await ctx.send(f"Maksimal {MAX_PLAYERS} pemain termasuk kamu.")
+        if len(invited) + 1 > config.MAX_PLAYERS:
+            await ctx.send(f"Maksimal {config.MAX_PLAYERS} pemain termasuk kamu.")
             return
 
         parts = [p.strip() for p in MENTION_RE.sub("", args).split("|")]
@@ -374,10 +366,10 @@ def setup(bot):
         paket = None
         if len(parts) > 1 and parts[1] and parts[1].lower() not in ("all", "semua"):
             paket = parts[1]
-        jumlah = DEFAULT_QUESTIONS
+        jumlah = config.DEFAULT_QUESTIONS
         if len(parts) > 2 and parts[2]:
             try:
-                jumlah = max(1, min(int(parts[2]), MAX_QUESTIONS))
+                jumlah = max(1, min(int(parts[2]), config.MAX_QUESTIONS))
             except ValueError:
                 await ctx.send("Jumlah soal harus berupa angka.")
                 return
