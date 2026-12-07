@@ -8,6 +8,7 @@ from discord.ext import commands
 
 import config
 import db
+import leaderboard
 import scoring
 
 LETTERS = "ABCD"
@@ -26,15 +27,12 @@ games = {}         # channel_id -> Game
 busy_users = set() # user yang sedang ada di sesi
 
 
-async def record_results(guild_id, players):
-    """HOOK ke leaderboard.py.
-
-    players: dict user_id -> Player (punya .score dan .correct).
-    Sambungkan ke fungsi leaderboard yang sudah ada, misalnya:
-        for uid, p in players.items():
-            await leaderboard.add_points(guild_id, uid, p.score)
-    """
-    pass
+async def record_results(guild_id, players, matkul=None):
+    for uid, p in players.items():
+        if p.score > 0:
+            await asyncio.to_thread(
+                leaderboard.tambah_poin, guild_id, uid, p.score, matkul
+            )
 
 
 class Player:
@@ -331,7 +329,8 @@ async def run_game(ctx, game, participants, soal_list):
     await ctx.send(embed=discord.Embed(title=title, description=description, color=color))
 
     if not game.cancelled:
-        await record_results(ctx.guild.id, players)
+        matkul = soal_list[0]["matkul"] if soal_list else None
+        await record_results(ctx.guild.id, players, matkul)
 
 
 def setup(bot):
