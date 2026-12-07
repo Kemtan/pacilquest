@@ -2,13 +2,15 @@ from discord.ext import commands, tasks
 import discord
 import config
 import utils
+import leaderboard
 
 intents = discord.Intents.default()
 intents.message_content = True
 
-bot = commands.Bot(command_prefix="!pq", intents=intents)
+bot = commands.Bot(command_prefix=["!pq ", "!pq"], intents=intents)
 
 utils.setup(bot)
+leaderboard.setup(bot)
 
 @bot.event
 async def on_ready():
