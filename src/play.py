@@ -8,6 +8,7 @@ from discord.ext import commands
 
 import config
 import db
+import scoring
 
 LETTERS = "ABCD"
 MENTION_RE = re.compile(r"<@[!&]?\d+>")
@@ -23,12 +24,6 @@ USAGE = (
 
 games = {}         # channel_id -> Game
 busy_users = set() # user yang sedang ada di sesi
-
-
-def points_for(elapsed):
-    """Ala Quizizz: makin cepat makin tinggi, MAX_POINTS -> MIN_POINTS."""
-    ratio = min(max(elapsed / config.QUESTION_TIME, 0), 1)
-    return round(config.MAX_POINTS - (config.MAX_POINTS - config.MIN_POINTS) * ratio)
 
 
 async def record_results(guild_id, players):
@@ -162,7 +157,9 @@ class Round:
             self.answers[uid] = (None, 0)
             text = "⏰ Waktu habis."
         else:
-            pts = points_for(elapsed) if letter == self.soal["jawaban"] else 0
+            pts = scoring.hitung_poin(
+                letter == self.soal["jawaban"], elapsed, config.QUESTION_TIME
+            )
             self.answers[uid] = (letter, pts)
             text = f"🔒 Jawaban **{letter}** terkirim. Hasil muncul setelah ronde selesai."
 
