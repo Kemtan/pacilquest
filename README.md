@@ -27,3 +27,8 @@ Penilaian dihitung berdasarkan kecepatan menjawab (`src/scoring.py`):
 
 ### `!pq leaderboard [matkul]` (alias: `!pq lb`)
 Menampilkan top 10 skor pemain di server (keseluruhan atau per matkul tertentu). Data skor disimpan di `data/leaderboard.json` melalui `src/leaderboard.py`.
+
+## Timer
+Pengatur waktu tiap ronde kuis ada di `src/timer.py`:
+- `RoundTimer` mencatat waktu jawab pemain, sisa waktu, dan countdown otomatis Discord (`<t:...:R>`).
+- `tunggu_selesai` menunggu sampai semua pemain menjawab atau waktu ronde habis.
