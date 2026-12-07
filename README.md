@@ -32,3 +32,35 @@ Menampilkan top 10 skor pemain di server (keseluruhan atau per matkul tertentu).
 Pengatur waktu tiap ronde kuis ada di `src/timer.py`:
 - `RoundTimer` mencatat waktu jawab pemain, sisa waktu, dan countdown otomatis Discord (`<t:...:R>`).
 - `tunggu_selesai` menunggu sampai semua pemain menjawab atau waktu ronde habis.
+
+## How to deploy
+### 1. Discord Developer Portal Setup
+1. Log in to the [Discord Developer Portal](https://discord.com/developers/applications).
+2. Create or select your application.
+3. Go to the **Bot** tab and copy your **Bot Token**.
+
+### 2. Environment Setup
+Copy the environment template and paste your token inside:
+
+```bash
+cp .env.example .env
+```
+
+Open `.env` and insert your token:
+```env
+DISCORD_TOKEN=your_token_here
+```
+
+### 3. Virtual Environment & Run
+
+```bash
+# Create and activate virtual environment
+python -m venv .venv
+source .venv/bin/activate
+
+# Install requirements
+pip install -r requirements.txt
+
+# Start the bot
+cd src/ && python main.py
+```
