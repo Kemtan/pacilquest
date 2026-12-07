@@ -2,20 +2,20 @@
 
 ## Soal Commands
 
-### `!pqaddsoal` (Admin Only)
-Menambahkan soal baru ke bank soal. Hanya bisa dipakai oleh user dengan permission `Administrator`. Pesan command otomatis dihapus agar jawaban tidak terlihat di chat.
+### `!pq addsoal` (Admin Only)
+Menambahkan soal pilihan ganda (A-D) ke bank soal. Hanya bisa dipakai oleh user dengan permission `Administrator`. Pesan command otomatis dihapus agar jawaban tidak terlihat di chat.
 
 Format:
 ```
-!pqaddsoal <matkul> | <pertanyaan> | <jawaban>
+!pq addsoal <matkul> | <pertanyaan> | <opsi A> | <opsi B> | <opsi C> | <opsi D> | <A/B/C/D>
 ```
 
 Contoh:
 ```
-!pqaddsoal SDA | Struktur data prinsip LIFO? | stack
+!pq addsoal DDP | __("hello world!"), fungsi cetak? | print | echo | printf | cout | A
 ```
 
-### `!pqlistmatkul` (alias: `!pqmatkul`)
+### `!pq listmatkul` (alias: `!pq matkul`)
 Menampilkan daftar matkul beserta jumlah soal yang tersedia.
 
 ## Scoring
