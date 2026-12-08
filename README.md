@@ -108,13 +108,12 @@ pacilquest/
 | `timer.py` | Menyediakan fungsi pengatur waktu ronde kuis. |
 | `utils.py` | Menyediakan command dan fungsi utilitas bot. |
 
-## Teknologi yang Digunakan
+## Techstack
 
-- **Python** — Bahasa pemrograman utama.
-- **discord.py** — Library untuk pengembangan bot Discord.
-- **SQLite** — Database untuk menyimpan bank soal.
-- **JSON** — Format penyimpanan data leaderboard.
-- **python-dotenv** — Mengelola environment variable.
+- **Python**  
+- **discord.py**
+- **SQLite**
+- **python-dotenv**
 
 ## How to deploy
 ### 1. Discord Developer Portal Setup
