@@ -116,83 +116,34 @@ pacilquest/
 - **JSON** — Format penyimpanan data leaderboard.
 - **python-dotenv** — Mengelola environment variable.
 
-## Cara Menjalankan Project
+## How to deploy
+### 1. Discord Developer Portal Setup
+1. Log in to the [Discord Developer Portal](https://discord.com/developers/applications).
+2. Create or select your application.
+3. Go to the **Bot** tab and copy your **Bot Token**.
 
-### 1. Persiapan Discord Developer Portal
-
-1. Buka [Discord Developer Portal](https://discord.com/developers/applications).
-2. Buat atau pilih aplikasi PacilQuest yang sudah tersedia.
-3. Masuk ke menu **Bot**.
-4. Dapatkan token bot Discord.
-5. Aktifkan **Message Content Intent** pada pengaturan bot.
-
-### 2. Clone Repository
-
-```bash
-git clone https://github.com/Kemtan/pacilquest.git
-cd pacilquest
-```
-
-### 3. Konfigurasi Environment
-
-Salin file template environment:
+### 2. Environment Setup
+Copy the environment template and paste your token inside:
 
 ```bash
 cp .env.example .env
 ```
 
-Buka file `.env`, kemudian masukkan token bot Discord:
-
+Open `.env` and insert your token:
 ```env
 DISCORD_TOKEN=your_token_here
 ```
 
-**Jangan membagikan token bot atau mengunggah file `.env` ke repository publik.**
-
-### 4. Membuat Virtual Environment dan Menginstal Dependencies
-
-Buat virtual environment:
+### 3. Virtual Environment & Run
 
 ```bash
-python3 -m venv .venv
-```
-
-Aktifkan virtual environment:
-
-```bash
+# Create and activate virtual environment
+python -m venv .venv
 source .venv/bin/activate
-```
 
-Instal seluruh dependencies:
-
-```bash
+# Install requirements
 pip install -r requirements.txt
+
+# Start the bot
+cd src/ && python main.py
 ```
-
-### 5. Menjalankan Bot
-
-```bash
-cd src
-python3 main.py
-```
-
-Jika konfigurasi berhasil, bot akan terhubung ke Discord.
-
-## Sistem Penyimpanan Data
-
-PacilQuest menggunakan dua sistem penyimpanan yang berbeda:
-
-- **SQLite (`data/pacilquest.db`)** digunakan untuk menyimpan data soal, pilihan jawaban, dan kunci jawaban.
-- **JSON (`data/leaderboard.json`)** digunakan untuk menyimpan skor pemain, baik secara keseluruhan maupun berdasarkan mata kuliah.
-
-Database akan dibuat secara otomatis ketika fungsi inisialisasi dijalankan.
-
-## Pengembangan Selanjutnya
-
-Beberapa pengembangan yang direncanakan untuk meningkatkan pengalaman pengguna PacilQuest:
-
-- **Alur Kuis yang Lebih Praktis** — Soal langsung ditampilkan ketika ronde kuis dimulai tanpa perlu menekan tombol tambahan.
-- **Hasil Jawaban Tersembunyi** — Jawaban dan hasil masing-masing pemain tidak ditampilkan secara terbuka kepada peserta lain.
-- **Impor Soal Massal** — Memungkinkan administrator menambahkan banyak soal sekaligus.
-- **Impor Soal melalui GUI** — Menyediakan antarmuka visual untuk menambahkan dan mengelola soal.
-- **Slash Command** — Mendukung penggunaan slash command Discord dengan fitur autocomplete agar interaksi lebih mudah.
