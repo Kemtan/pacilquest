@@ -49,6 +49,12 @@ Project ini menggunakan Python sebagai bahasa pemrograman utama dan SQLite sebag
 3. Go to the **Bot** tab and copy your **Bot Token**.
 
 ### 2. Environment Setup
+Clone the repository:
+
+```bash
+git clone https://github.com/Kemtan/pacilquest.git && cd pacilquest/
+```
+
 Copy the environment template and paste your token inside:
 
 ```bash
@@ -73,13 +79,3 @@ pip install -r requirements.txt
 # Start the bot
 cd src/ && python main.py
 ```
-
-## Future Improvements
-
-The following features are planned for future development to improve PacilQuest's functionality and user experience:
-
-- [ ] **Improved Quiz Flow** - Display questions immediately when a quiz round starts, eliminating the need for additional button interactions.
-- [ ] **Private Answer Results** - Keep individual answers and results hidden from other participants.
-- [ ] **Bulk Question Import** - Allow administrators to import multiple questions at once.
-- [ ] **GUI-Based Question Management** - Provide a graphical interface for adding and managing quiz questions.
-- [ ] **Slash Commands** - Introduce Discord slash commands with autocomplete support for easier interaction.
