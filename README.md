@@ -6,7 +6,7 @@
 
 PacilQuest dikembangkan sebagai sarana pembelajaran interaktif yang dapat digunakan langsung melalui server Discord. Pengguna dapat mengakses soal berdasarkan mata kuliah, sementara administrator dapat menambahkan soal baru untuk memperkaya bank soal.
 
-Project ini menggunakan Python sebagai bahasa pemrograman utama, SQLite untuk menyimpan bank soal, dan JSON untuk menyimpan data leaderboard.
+Project ini menggunakan Python sebagai bahasa pemrograman utama dan SQLite sebagai sistem penyimpanan untuk bank soal serta data leaderboard.
 
 ## Feature
 
