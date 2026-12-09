@@ -31,8 +31,8 @@ Project ini menggunakan Python sebagai bahasa pemrograman utama dan SQLite sebag
 | `leaderboard.py` | leaderboard logic |
 | `timer.py` | timer logic |
 | `utils.py` | utils command for testing |
-| `db.py` | Handles database connections, table initialization, and data operations for questions and leaderboard records. |
-| `play.py` | Manages quiz sessions, player invitations, question rounds, answer interactions, scoring, and final results. |
+| `db.py` | Database management |
+| `play.py` | Quiz session management |
 
 ## Tech Stack
 
