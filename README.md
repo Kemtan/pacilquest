@@ -1,6 +1,10 @@
 # PacilQuest
 
-**PacilQuest** merupakan bot kuis berbasis Discord yang dirancang untuk membantu mahasiswa belajar dan berlatih melalui soal-soal pilihan ganda. Bot ini menyediakan bank soal yang dikelompokkan berdasarkan mata kuliah, sistem penilaian berdasarkan kecepatan menjawab, serta papan peringkat untuk melihat pencapaian pemain.
+**An Interactive Discord Quiz Bot for University Students**
+
+PacilQuest is a Discord-based quiz bot designed to support university students in learning and practicing through interactive multiple-choice quizzes.
+
+The bot organizes questions by course, provides a scoring system based on answer accuracy and response speed, and features a leaderboard to track players' achievements.
 
 ## Gambaran Umum
 
@@ -8,13 +12,14 @@ PacilQuest dikembangkan sebagai sarana pembelajaran interaktif yang dapat diguna
 
 Project ini menggunakan Python sebagai bahasa pemrograman utama dan SQLite sebagai sistem penyimpanan untuk bank soal serta data leaderboard.
 
-## Feature
+## Features
 
-1. Folder based Question Bank
-2. Scoring System
-3. Leaderboard
-4. Timer
-5. and much more
+| Feature | Description |
+|---|---|
+| Course-Based Question Bank | Organizes multiple-choice questions by course, allowing students to practice specific subjects. |
+| Scoring System | Awards points based on answer correctness and response speed. |
+| Leaderboard | Tracks player scores and displays rankings to encourage friendly competition. |
+| Quiz Timer | Provides countdown functionality to manage time during quiz rounds. |
 
 ### Modules
 
@@ -28,12 +33,14 @@ Project ini menggunakan Python sebagai bahasa pemrograman utama dan SQLite sebag
 | `timer.py` | timer logic |
 | `utils.py` | utils command for testing |
 
-## Techstack
+## Tech Stack
 
-- **Python**  
-- **discord.py**
-- **SQLite**
-- **python-dotenv**
+| Technology | Purpose |
+|---|---|
+| Python | Main programming language used to develop the bot. |
+| discord.py | Python library for interacting with the Discord API and handling bot commands. |
+| SQLite | Lightweight relational database for storing quiz questions and leaderboard data. |
+| python-dotenv | Loads environment variables from the `.env` file. |
 
 ## How to deploy
 ### 1. Discord Developer Portal Setup
@@ -66,3 +73,13 @@ pip install -r requirements.txt
 # Start the bot
 cd src/ && python main.py
 ```
+
+## Future Improvements
+
+The following features are planned for future development to improve PacilQuest's functionality and user experience:
+
+- [ ] **Improved Quiz Flow** - Display questions immediately when a quiz round starts, eliminating the need for additional button interactions.
+- [ ] **Private Answer Results** - Keep individual answers and results hidden from other participants.
+- [ ] **Bulk Question Import** - Allow administrators to import multiple questions at once.
+- [ ] **GUI-Based Question Management** - Provide a graphical interface for adding and managing quiz questions.
+- [ ] **Slash Commands** - Introduce Discord slash commands with autocomplete support for easier interaction.
