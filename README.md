@@ -14,14 +14,13 @@ Project ini menggunakan Python sebagai bahasa pemrograman utama dan SQLite sebag
 
 ## Features
 
-| Feature | Description |
-|---|---|
-| Course-Based Question Bank | Organizes multiple-choice questions by course, allowing students to practice specific subjects. |
-| Scoring System | Awards points based on answer correctness and response speed. |
-| Leaderboard | Tracks player scores and displays rankings to encourage friendly competition. |
-| Quiz Timer | Provides countdown functionality to manage time during quiz rounds. |
+1. Folder based Question Bank
+2. Scoring System
+3. Leaderboard
+4. Timer
+5. and much more
 
-### Modules
+## Modules
 
 | File | Fungsi |
 |---|---|
