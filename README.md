@@ -48,15 +48,11 @@ Project ini menggunakan Python sebagai bahasa pemrograman utama dan SQLite sebag
 3. Go to the **Bot** tab and copy your **Bot Token**.
 
 ### 2. Environment Setup
-Clone the repository:
+Clone the repository and prepare env:
 
 ```bash
-git clone https://github.com/Kemtan/pacilquest.git && cd pacilquest/
-```
-
-Copy the environment template and paste your token inside:
-
-```bash
+git clone https://github.com/Kemtan/pacilquest.git
+cd pacilquest/
 cp .env.example .env
 ```
 
