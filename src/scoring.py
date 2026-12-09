@@ -1,6 +1,8 @@
-BASE_POINTS = 500
-SPEED_BONUS_MAX = 500
-DEFAULT_DURATION = 15.0
+import config
+
+BASE_POINTS = config.MIN_POINTS
+SPEED_BONUS_MAX = config.MAX_POINTS - config.MIN_POINTS
+DEFAULT_DURATION = config.QUESTION_TIME
 
 
 def hitung_poin(benar, waktu_jawab, durasi=DEFAULT_DURATION):

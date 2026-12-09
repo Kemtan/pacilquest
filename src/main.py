@@ -4,15 +4,19 @@ import config
 import utils
 import leaderboard
 import soal
+import db
+import play
 
 intents = discord.Intents.default()
 intents.message_content = True
 
 bot = commands.Bot(command_prefix=["!pq ", "!pq"], intents=intents)
 
+db.init()
 utils.setup(bot)
 leaderboard.setup(bot)
 soal.setup(bot)
+play.setup(bot) 
 
 @bot.event
 async def on_ready():

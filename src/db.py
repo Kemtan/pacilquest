@@ -1,10 +1,14 @@
+from pathlib import Path
 import sqlite3
 from contextlib import closing
 
-DB_PATH = "../data/pq.db"
+DB_PATH = Path(__file__).resolve().parent.parent / "data" / "pq.db"
 
 
 def _connect():
+    db_path_str = str(DB_PATH)
+    if db_path_str != ":memory:" and not db_path_str.startswith("file:"):
+        Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")  # off by default in SQLite, needed for CASCADE
@@ -44,6 +48,26 @@ def init():
             );
 
             CREATE INDEX IF NOT EXISTS idx_paket_matkul ON paket(matkul_id);
+
+            CREATE TABLE IF NOT EXISTS leaderboard_total (
+                guild_id  TEXT NOT NULL,
+                user_id   TEXT NOT NULL,
+                poin      INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (guild_id, user_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS leaderboard_matkul (
+                guild_id  TEXT NOT NULL,
+                user_id   TEXT NOT NULL,
+                matkul    TEXT NOT NULL COLLATE NOCASE,
+                poin      INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (guild_id, user_id, matkul)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_lb_total_rank
+                ON leaderboard_total(guild_id, poin DESC);
+            CREATE INDEX IF NOT EXISTS idx_lb_matkul_rank
+                ON leaderboard_matkul(guild_id, matkul, poin DESC);
             """
         )
 
@@ -152,3 +176,93 @@ def get_soal(matkul, paket=None):
 
     with closing(_connect()) as conn:
         return [dict(r) for r in conn.execute(query, params).fetchall()]
+
+
+def _run_with_init(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except sqlite3.OperationalError as e:
+        if "no such table" not in str(e).lower():
+            raise
+        init()
+        return fn(*args, **kwargs)
+
+
+def _tambah_poin(guild_id, user_id, poin, matkul=None):
+    gid = str(guild_id)
+    uid = str(user_id)
+    poin_int = int(poin)
+
+    with closing(_connect()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            """
+            INSERT INTO leaderboard_total (guild_id, user_id, poin)
+            VALUES (?, ?, ?)
+            ON CONFLICT(guild_id, user_id) DO UPDATE SET poin = poin + excluded.poin
+            """,
+            (gid, uid, poin_int),
+        )
+
+        if matkul and matkul.strip():
+            nama = matkul.strip()
+            existing = conn.execute(
+                "SELECT matkul FROM leaderboard_matkul WHERE guild_id = ? AND matkul = ? LIMIT 1",
+                (gid, nama),
+            ).fetchone()
+            if existing:
+                nama = existing["matkul"]
+
+            conn.execute(
+                """
+                INSERT INTO leaderboard_matkul (guild_id, user_id, matkul, poin)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(guild_id, user_id, matkul) DO UPDATE SET poin = poin + excluded.poin
+                """,
+                (gid, uid, nama, poin_int),
+            )
+
+
+def tambah_poin(guild_id, user_id, poin, matkul=None):
+    """Tambahkan poin leaderboard untuk guild/user (dan matkul jika diisi)."""
+    if poin <= 0:
+        return
+    _run_with_init(_tambah_poin, guild_id, user_id, poin, matkul=matkul)
+
+
+def _ambil_peringkat(guild_id, matkul=None, limit=10):
+    gid = str(guild_id)
+
+    with closing(_connect()) as conn:
+        if matkul and matkul.strip():
+            target = matkul.strip()
+            rows = conn.execute(
+                """
+                SELECT user_id, poin, matkul
+                FROM leaderboard_matkul
+                WHERE guild_id = ? AND matkul = ?
+                ORDER BY poin DESC, user_id ASC
+                LIMIT ?
+                """,
+                (gid, target, limit),
+            ).fetchall()
+            if not rows:
+                return target, []
+            return rows[0]["matkul"], [(r["user_id"], r["poin"]) for r in rows]
+
+        rows = conn.execute(
+            """
+            SELECT user_id, poin
+            FROM leaderboard_total
+            WHERE guild_id = ?
+            ORDER BY poin DESC, user_id ASC
+            LIMIT ?
+            """,
+            (gid, limit),
+        ).fetchall()
+        return "Semua Matkul", [(r["user_id"], r["poin"]) for r in rows]
+
+
+def ambil_peringkat(guild_id, matkul=None, limit=10):
+    """Ambil (label, [(user_id, poin), ...]) terurut dari skor tertinggi."""
+    return _run_with_init(_ambil_peringkat, guild_id, matkul=matkul, limit=limit)
