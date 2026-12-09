@@ -31,6 +31,8 @@ Project ini menggunakan Python sebagai bahasa pemrograman utama dan SQLite sebag
 | `leaderboard.py` | leaderboard logic |
 | `timer.py` | timer logic |
 | `utils.py` | utils command for testing |
+| `db.py` | Handles database connections, table initialization, and data operations for questions and leaderboard records. |
+| `play.py` | Manages quiz sessions, player invitations, question rounds, answer interactions, scoring, and final results. |
 
 ## Tech Stack
 
@@ -40,6 +42,28 @@ Project ini menggunakan Python sebagai bahasa pemrograman utama dan SQLite sebag
 | discord.py | Python library for interacting with the Discord API and handling bot commands. |
 | SQLite | Lightweight relational database for storing quiz questions and leaderboard data. |
 | python-dotenv | Loads environment variables from the `.env` file. |
+
+## Technology Choices and Rationale
+
+The technologies used in PacilQuest were selected to support the development of an interactive, lightweight, and responsive Discord quiz bot.
+
+### 1. discord.py
+
+PacilQuest uses `discord.py` as its primary library for interacting with the Discord API. It allows the bot to receive commands, respond to user interactions, send messages, and create interactive components such as buttons and embeds.
+
+This library was chosen because it provides the functionality needed to build an interactive quiz experience directly within Discord, without requiring users to install an additional application.
+
+### 2. SQLite
+
+SQLite is used as the database management system to store quiz questions and leaderboard records. It organizes data into relational tables, making it easier to manage questions by course and package, as well as maintain player scores.
+
+SQLite was chosen because it is lightweight, does not require a separate database server, and is sufficient for the data storage needs of PacilQuest.
+
+### 3. asyncio
+
+Python's `asyncio` library is used to handle asynchronous operations throughout the bot. It allows PacilQuest to manage multiple interactions, such as player invitations, answer submissions, and timed quiz rounds, without unnecessarily blocking other bot activities.
+
+For example, `asyncio.wait_for()` is used to manage time limits during quiz rounds, while `asyncio.sleep()` handles the delay between rounds. The bot also uses `asyncio.to_thread()` to execute synchronous SQLite operations in a separate thread, preventing those database operations from blocking the main asynchronous event loop.
 
 ## How to deploy
 ### 1. Discord Developer Portal Setup
