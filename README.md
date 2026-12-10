@@ -20,6 +20,9 @@ Project ini menggunakan Python sebagai bahasa pemrograman utama dan SQLite sebag
 4. Timer
 5. and much more
 
+## Bot Invite
+[Invite PacilQuest to Your Discord Server](https://discord.com/oauth2/authorize?client_id=1578777871281954986&permissions=8&integration_type=0&scope=bot)
+
 ## Modules
 
 | File | Fungsi |
@@ -64,6 +67,12 @@ SQLite was chosen because it is lightweight, does not require a separate databas
 Python's `asyncio` library is used to handle asynchronous operations throughout the bot. It allows PacilQuest to manage multiple interactions, such as player invitations, answer submissions, and timed quiz rounds, without unnecessarily blocking other bot activities.
 
 For example, `asyncio.wait_for()` is used to manage time limits during quiz rounds, while `asyncio.sleep()` handles the delay between rounds. The bot also uses `asyncio.to_thread()` to execute synchronous SQLite operations in a separate thread, preventing those database operations from blocking the main asynchronous event loop.
+
+### 4. python-dotenv
+
+PacilQuest uses `python-dotenv` to load environment variables from a `.env` file. This allows sensitive configuration values, such as the Discord bot token, to be stored separately from the source code.
+
+It was chosen to simplify environment configuration and help keep sensitive credentials out of the main application code.
 
 ## How to deploy
 ### 1. Discord Developer Portal Setup
