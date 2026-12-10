@@ -2,14 +2,17 @@ import asyncio
 import random
 import re
 import time
+from typing import Optional
 
 import discord
+from discord import app_commands
 from discord.ext import commands
 
 import config
 import db
 import leaderboard
 import scoring
+import utils
 
 LETTERS = "ABCD"
 MENTION_RE = re.compile(r"<@[!&]?\d+>")
@@ -264,7 +267,7 @@ def standings_text(players):
     return "\n".join(lines)
 
 
-async def run_game(ctx, game, participants, soal_list):
+async def run_game(channel, game, participants, soal_list):
     players = {m.id: Player(m) for m in participants}
     total = len(soal_list)
 
@@ -284,7 +287,7 @@ async def run_game(ctx, game, participants, soal_list):
             ),
             color=discord.Color.blurple(),
         )
-        msg = await ctx.send(embed=intro, view=view)
+        msg = await channel.send(embed=intro, view=view)
 
         try:
             await asyncio.wait_for(
@@ -326,11 +329,68 @@ async def run_game(ctx, game, participants, soal_list):
         else:
             description += f"\n\n🏆 Pemenang: **{ranked[0].member.display_name}**"
 
-    await ctx.send(embed=discord.Embed(title=title, description=description, color=color))
+    await channel.send(embed=discord.Embed(title=title, description=description, color=color))
 
     if not game.cancelled:
         matkul = soal_list[0]["matkul"] if soal_list else None
-        await record_results(ctx.guild.id, players, matkul)
+        await record_results(channel.guild.id, players, matkul)
+
+
+async def _start_quiz(channel, host, matkul, paket, jumlah, invited, send_error, send_initial):
+    if channel.id in games:
+        await send_error("Masih ada kuis yang berjalan di channel ini.")
+        return
+
+    if len(invited) + 1 > config.MAX_PLAYERS:
+        await send_error(f"Maksimal {config.MAX_PLAYERS} pemain termasuk kamu.")
+        return
+
+    soal_list = await asyncio.to_thread(db.get_soal, matkul, paket)
+    if not soal_list:
+        where = f"**{matkul}**" + (f" › **{paket}**" if paket else "")
+        await send_error(f"Tidak ada soal untuk {where}. Cek `!pq tree` atau `/tree` untuk daftar soal.")
+        return
+    random.shuffle(soal_list)
+    soal_list = soal_list[:jumlah]
+
+    everyone = [host] + invited
+    if any(m.id in busy_users for m in everyone):
+        await send_error("Ada pemain yang masih berada di sesi kuis lain.")
+        return
+
+    game = Game(host.id)
+    games[channel.id] = game
+    busy_users.update(m.id for m in everyone)
+
+    try:
+        participants = [host]
+
+        if invited:
+            invite = InviteView(host, invited)
+            invite.message = await send_initial(embed=invite.embed(), view=invite)
+            await invite.done.wait()
+            invite.stop()
+            await invite.message.edit(view=None)
+            participants += list(invite.accepted.values())
+
+            if len(participants) < 2:
+                await channel.send("Tidak ada yang menerima undangan, kuis dibatalkan.")
+                return
+
+        if game.cancelled:
+            return
+
+        names = ", ".join(m.display_name for m in participants)
+        start_text = f"🎮 Kuis dimulai! **{len(soal_list)}** soal. Pemain: {names}"
+        if invited:
+            await channel.send(start_text)
+        else:
+            await send_initial(content=start_text)
+
+        await run_game(channel, game, participants, soal_list)
+    finally:
+        games.pop(channel.id, None)
+        busy_users.difference_update(m.id for m in everyone)
 
 
 def setup(bot):
@@ -342,20 +402,12 @@ def setup(bot):
             await ctx.send(USAGE)
             return
 
-        if ctx.channel.id in games:
-            await ctx.send("Masih ada kuis yang berjalan di channel ini.")
-            return
-
         # lawan = semua orang yang di-tag (bukan bot, bukan diri sendiri), tanpa duplikat
         invited = []
         for m in ctx.message.mentions:
             if m.bot or m.id == ctx.author.id or m in invited:
                 continue
             invited.append(m)
-
-        if len(invited) + 1 > config.MAX_PLAYERS:
-            await ctx.send(f"Maksimal {config.MAX_PLAYERS} pemain termasuk kamu.")
-            return
 
         parts = [p.strip() for p in MENTION_RE.sub("", args).split("|")]
         matkul = parts[0]
@@ -374,52 +426,76 @@ def setup(bot):
             await ctx.send(USAGE)
             return
 
-        soal_list = await asyncio.to_thread(db.get_soal, matkul, paket)
-        if not soal_list:
-            where = f"**{matkul}**" + (f" › **{paket}**" if paket else "")
-            await ctx.send(f"Tidak ada soal untuk {where}. Cek `!pq tree` untuk daftar soal.")
+        await _start_quiz(
+            ctx.channel,
+            ctx.author,
+            matkul,
+            paket,
+            jumlah,
+            invited,
+            send_error=ctx.send,
+            send_initial=ctx.send,
+        )
+
+    @bot.tree.command(name="play", description="Mulai sesi kuis solo atau versus.")
+    @app_commands.guild_only()
+    @app_commands.describe(
+        matkul="Nama mata kuliah",
+        paket="Nama paket soal (kosongkan atau 'all' untuk semua paket)",
+        jumlah=f"Jumlah soal (1-{config.MAX_QUESTIONS}, default {config.DEFAULT_QUESTIONS})",
+        lawan1="Lawan ke-1 (opsional, kosongkan untuk latihan sendiri)",
+        lawan2="Lawan ke-2 (opsional)",
+        lawan3="Lawan ke-3 (opsional)",
+    )
+    async def play_slash(
+        interaction: discord.Interaction,
+        matkul: str,
+        paket: Optional[str] = None,
+        jumlah: Optional[app_commands.Range[int, 1, config.MAX_QUESTIONS]] = None,
+        lawan1: Optional[discord.Member] = None,
+        lawan2: Optional[discord.Member] = None,
+        lawan3: Optional[discord.Member] = None,
+    ):
+        invited = []
+        for m in (lawan1, lawan2, lawan3):
+            if m is None or m.bot or m.id == interaction.user.id or m in invited:
+                continue
+            invited.append(m)
+
+        matkul_clean = matkul.strip()
+        if not matkul_clean:
+            await interaction.response.send_message(USAGE, ephemeral=True)
             return
-        random.shuffle(soal_list)
-        soal_list = soal_list[:jumlah]
 
-        everyone = [ctx.author] + invited
-        if any(m.id in busy_users for m in everyone):
-            await ctx.send("Ada pemain yang masih berada di sesi kuis lain.")
-            return
+        paket_clean = None
+        if paket and paket.strip() and paket.strip().lower() not in ("all", "semua"):
+            paket_clean = paket.strip()
 
-        game = Game(ctx.author.id)
-        games[ctx.channel.id] = game
-        busy_users.update(m.id for m in everyone)
+        jumlah_final = config.DEFAULT_QUESTIONS if jumlah is None else jumlah
 
-        try:
-            participants = [ctx.author]
+        async def send_error(msg):
+            await interaction.response.send_message(msg, ephemeral=True)
 
-            if invited:
-                invite = InviteView(ctx.author, invited)
-                invite.message = await ctx.send(embed=invite.embed(), view=invite)
-                await invite.done.wait()
-                invite.stop()
-                await invite.message.edit(view=None)
-                participants += list(invite.accepted.values())
+        async def send_initial(**kwargs):
+            await interaction.response.send_message(**kwargs)
+            return await interaction.original_response()
 
-                if len(participants) < 2:
-                    await ctx.send("Tidak ada yang menerima undangan, kuis dibatalkan.")
-                    return
+        await _start_quiz(
+            interaction.channel,
+            interaction.user,
+            matkul_clean,
+            paket_clean,
+            jumlah_final,
+            invited,
+            send_error=send_error,
+            send_initial=send_initial,
+        )
 
-            if game.cancelled:
-                return
-
-            names = ", ".join(m.display_name for m in participants)
-            await ctx.send(
-                f"🎮 Kuis dimulai! **{len(soal_list)}** soal. Pemain: {names}"
-            )
-            await run_game(ctx, game, participants, soal_list)
-        finally:
-            games.pop(ctx.channel.id, None)
-            busy_users.difference_update(m.id for m in everyone)
+    play_slash.autocomplete("matkul")(utils.matkul_autocomplete)
+    play_slash.autocomplete("paket")(utils.make_paket_autocomplete(include_all=True))
 
     # !pq stopquiz  (host atau admin)
-    @bot.command()
+    @bot.hybrid_command(description="Hentikan kuis yang sedang berjalan di channel ini.")
     @commands.guild_only()
     async def stopquiz(ctx):
         game = games.get(ctx.channel.id)

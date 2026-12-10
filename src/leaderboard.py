@@ -1,7 +1,10 @@
 import asyncio
+from typing import Optional
 import discord
+from discord import app_commands
 from discord.ext import commands
 import db
+import utils
 
 MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
 
@@ -16,9 +19,10 @@ def ambil_peringkat(guild_id, matkul=None, limit=10):
 
 def setup(bot):
     # !pq leaderboard [matkul]
-    @bot.command(aliases=["lb"])
+    @bot.hybrid_command(aliases=["lb"], description="Lihat leaderboard PacilQuest.")
     @commands.guild_only()
-    async def leaderboard(ctx, *, matkul=None):
+    @app_commands.describe(matkul="Nama mata kuliah (kosongkan untuk semua matkul)")
+    async def leaderboard(ctx, *, matkul: Optional[str] = None):
         label, ranking = await asyncio.to_thread(
             ambil_peringkat, ctx.guild.id, matkul=matkul, limit=10
         )
@@ -37,3 +41,5 @@ def setup(bot):
             color=discord.Color.gold(),
         )
         await ctx.send(embed=embed)
+
+    leaderboard.autocomplete("matkul")(utils.matkul_autocomplete)
