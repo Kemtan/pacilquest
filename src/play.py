@@ -26,6 +26,11 @@ USAGE = (
     f"{config.MAX_PLAYERS} pemain termasuk kamu."
 )
 
+WAIT_TEXT = (
+    "✅ Kamu masuk! Soal akan muncul di sini dan hanya kamu yang bisa melihatnya.\n"
+    "Menunggu pemain lain…"
+)
+
 games = {}         # channel_id -> Game
 busy_users = set() # user yang sedang ada di sesi
 
@@ -52,21 +57,58 @@ class Game:
         self.round = None
 
 
+# ---------- pesan privat (ephemeral) per pemain ----------
+class Endpoint:
+    """Satu pesan ephemeral milik satu pemain; diedit terus selama sesi (soal -> hasil -> soal ...)."""
+
+    def __init__(self, interaction, message):
+        self.interaction = interaction
+        self.message = message
+
+    async def show(self, **kwargs):
+        """Ganti isi pesan. Kalau pesan sudah ditutup pemain, kirim pesan privat baru."""
+        try:
+            self.message = await self.message.edit(**kwargs)
+            return True
+        except discord.HTTPException:
+            pass
+        try:
+            fresh = {k: v for k, v in kwargs.items() if v is not None}
+            self.message = await self.interaction.followup.send(
+                ephemeral=True, wait=True, **fresh
+            )
+            return True
+        except discord.HTTPException:
+            return False  # token habis (15 menit) atau pesan tidak bisa dikirim
+
+
+async def make_endpoint(interaction):
+    msg = await interaction.followup.send(WAIT_TEXT, ephemeral=True, wait=True)
+    return Endpoint(interaction, msg)
+
+
 # ---------- undangan ----------
 class InviteView(discord.ui.View):
-    def __init__(self, host, invited):
+    def __init__(self, host, invited, host_has_interaction):
         super().__init__(timeout=config.INVITE_TIMEOUT)
         self.host = host
         self.invited = {m.id: m for m in invited}
+        self.everyone = {host.id: host, **self.invited}
         self.accepted = {}
         self.declined = set()
+        self.endpoints = {}
+        self.required = set(self.invited)
+        if host_has_interaction:
+            self.accepted[host.id] = host   # slash: host sudah punya kanal privat
+        else:
+            self.required.add(host.id)      # !pq play: host juga harus menekan Terima
         self.done = asyncio.Event()
         self.message = None
         self.expires = int(time.time()) + config.INVITE_TIMEOUT
 
     def embed(self):
         lines = []
-        for uid, m in self.invited.items():
+        for uid, m in self.everyone.items():
             if uid in self.accepted:
                 status = "✅"
             elif uid in self.declined:
@@ -74,33 +116,52 @@ class InviteView(discord.ui.View):
             else:
                 status = "⏳"
             lines.append(f"{status} {m.mention}")
+
+        if self.invited:
+            title = "Undangan Versus Quiz"
+            intro = f"{self.host.mention} mengajak kamu main!"
+        else:
+            title = "Latihan Solo"
+            intro = f"{self.host.mention} siap latihan sendiri. Tekan **Terima** untuk mulai."
+
         return discord.Embed(
-            title="Undangan Versus Quiz",
+            title=title,
             description=(
-                f"{self.host.mention} mengajak kamu main!\n\n"
+                f"{intro}\n\n"
                 + "\n".join(lines)
-                + f"\n\nBerakhir <t:{self.expires}:R>"
+                + f"\nBerakhir <t:{self.expires}:R>"
             ),
             color=discord.Color.blurple(),
         )
 
     async def _respond(self, interaction, accept):
         uid = interaction.user.id
-        if uid not in self.invited:
+        if uid not in self.required:
             await interaction.response.send_message(
                 "Undangan ini bukan untukmu.", ephemeral=True
             )
             return
+        if accept and uid in self.accepted:
+            await interaction.response.send_message(
+                "Kamu sudah menerima.", ephemeral=True
+            )
+            return
 
         if accept:
-            self.accepted[uid] = self.invited[uid]
+            self.accepted[uid] = self.everyone[uid]
             self.declined.discard(uid)
         else:
             self.declined.add(uid)
             self.accepted.pop(uid, None)
+            self.endpoints.pop(uid, None)
 
+        finished = self.required <= (set(self.accepted) | self.declined)
         await interaction.response.edit_message(embed=self.embed())
-        if len(self.accepted) + len(self.declined) == len(self.invited):
+
+        if accept:
+            # pesan privat pertama: nanti diedit jadi soal
+            self.endpoints[uid] = await make_endpoint(interaction)
+        if finished:
             self.done.set()
 
     @discord.ui.button(label="Terima", style=discord.ButtonStyle.success)
@@ -122,11 +183,21 @@ class Round:
         self.players = players          # user_id -> Player
         self.index = index
         self.total = total
-        self.opened = {}                # user_id -> monotonic saat membuka
+        self.opened = {}                # user_id -> monotonic saat soal tampil
         self.opened_wall = {}           # user_id -> epoch (untuk countdown Discord)
         self.answers = {}               # user_id -> (huruf | None, poin)
+        self.expected = None            # user_id yang soalnya berhasil terkirim
         self.closed = False
         self.done = asyncio.Event()
+
+    def check_done(self):
+        if self.expected is not None and self.expected <= set(self.answers):
+            self.done.set()
+
+    def _correct_text(self):
+        s = self.soal
+        c = s["jawaban"]
+        return f"Jawaban benar: **{c}. {s['opsi_' + c.lower()]}**"
 
     def question_embed(self, uid):
         s = self.soal
@@ -142,35 +213,51 @@ class Round:
         embed.add_field(name="Waktu", value=f"Habis <t:{deadline}:R>")
         return embed
 
+    def own_embed(self, uid):
+        """Ditampilkan privat tepat setelah pemain menjawab."""
+        letter, pts = self.answers[uid]
+        if letter is None:
+            hasil = "⏰ Waktu habis."
+        elif pts > 0:
+            hasil = f"✅ Benar! **+{pts}**"
+        else:
+            hasil = f"❌ Kamu memilih {letter}."
+
+        embed = discord.Embed(
+            title=f"Soal {self.index}/{self.total} selesai",
+            description=f"{self.soal['pertanyaan']}\n\n{self._correct_text()}",
+            color=discord.Color.green(),
+        )
+        embed.add_field(name="Hasilmu", value=hasil, inline=False)
+        if len(self.players) > 1:
+            embed.set_footer(text="Menunggu pemain lain…")
+        return embed
+
     async def submit(self, interaction, letter):
         uid = interaction.user.id
         if uid not in self.opened:
-            await interaction.response.send_message(
-                "Buka soal lewat tombol di channel dulu.", ephemeral=True
-            )
+            await interaction.response.defer()
             return
         if uid in self.answers:
-            await interaction.response.edit_message(view=None)
+            await interaction.response.defer()
             return
 
         elapsed = time.monotonic() - self.opened[uid]
-        if self.closed or elapsed > config.QUESTION_TIME:
+        if self.closed or elapsed > config.QUESTION_TIME + 0.5:
             self.answers[uid] = (None, 0)
-            text = "⏰ Waktu habis."
         else:
             pts = scoring.hitung_poin(
                 letter == self.soal["jawaban"], elapsed, config.QUESTION_TIME
             )
             self.answers[uid] = (letter, pts)
-            text = f"🔒 Jawaban **{letter}** terkirim. Hasil muncul setelah ronde selesai."
 
-        await interaction.response.edit_message(content=text, view=None)
-        if len(self.answers) == len(self.players):
-            self.done.set()
+        # pesan privat berubah jadi "Soal x/x selesai" (hanya dia yang lihat)
+        await interaction.response.edit_message(
+            content=None, embed=self.own_embed(uid), view=None
+        )
+        self.check_done()
 
     def result_embed(self):
-        s = self.soal
-        correct = s["jawaban"]
         lines = []
         for uid, p in self.players.items():
             letter, pts = self.answers.get(uid, (None, 0))
@@ -184,10 +271,7 @@ class Round:
 
         embed = discord.Embed(
             title=f"Soal {self.index}/{self.total} selesai",
-            description=(
-                f"{s['pertanyaan']}\n\n"
-                f"Jawaban benar: **{correct}. {s['opsi_' + correct.lower()]}**"
-            ),
+            description=f"{self.soal['pertanyaan']}\n\n{self._correct_text()}",
             color=discord.Color.green(),
         )
         embed.add_field(name="Hasil ronde", value="\n".join(lines), inline=False)
@@ -197,46 +281,6 @@ class Round:
             inline=False,
         )
         return embed
-
-
-class OpenView(discord.ui.View):
-    """Tombol publik di channel. Soal sendiri baru muncul privat (ephemeral)."""
-
-    def __init__(self, rnd):
-        super().__init__(timeout=None)  # dikontrol oleh game loop
-        self.rnd = rnd
-
-    @discord.ui.button(label="📖 Lihat soal", style=discord.ButtonStyle.primary)
-    async def open_question(self, interaction, button):
-        rnd = self.rnd
-        uid = interaction.user.id
-
-        if uid not in rnd.players:
-            await interaction.response.send_message(
-                "Kamu bukan peserta sesi ini.", ephemeral=True
-            )
-            return
-        if rnd.closed:
-            await interaction.response.send_message(
-                "Ronde ini sudah selesai.", ephemeral=True
-            )
-            return
-        if uid in rnd.answers:
-            await interaction.response.send_message(
-                "Kamu sudah menjawab soal ini.", ephemeral=True
-            )
-            return
-
-        # timer pemain mulai saat pertama kali membuka soal
-        if uid not in rnd.opened:
-            rnd.opened[uid] = time.monotonic()
-            rnd.opened_wall[uid] = time.time()
-
-        await interaction.response.send_message(
-            embed=rnd.question_embed(uid),
-            view=AnswerView(rnd),
-            ephemeral=True,
-        )
 
 
 class AnswerView(discord.ui.View):
@@ -267,7 +311,7 @@ def standings_text(players):
     return "\n".join(lines)
 
 
-async def run_game(channel, game, participants, soal_list):
+async def run_game(channel, game, participants, endpoints, soal_list):
     players = {m.id: Player(m) for m in participants}
     total = len(soal_list)
 
@@ -277,30 +321,34 @@ async def run_game(channel, game, participants, soal_list):
 
         rnd = Round(soal, players, i, total)
         game.round = rnd
-        view = OpenView(rnd)
-        intro = discord.Embed(
-            title=f"Soal {i}/{total}",
-            description=(
-                f"**{soal['matkul']}** › {soal['paket']} › no {soal['nomor']}\n\n"
-                f"Klik **Lihat soal** untuk membuka soalmu secara privat. "
-                f"Waktumu {config.QUESTION_TIME} detik sejak soal dibuka."
-            ),
-            color=discord.Color.blurple(),
-        )
-        msg = await channel.send(embed=intro, view=view)
 
-        try:
-            await asyncio.wait_for(
-                rnd.done.wait(), timeout=config.VIEW_WINDOW + config.QUESTION_TIME
+        async def deliver(uid):
+            rnd.opened_wall[uid] = time.time()
+            ok = await endpoints[uid].show(
+                content=None, embed=rnd.question_embed(uid), view=AnswerView(rnd)
             )
-        except asyncio.TimeoutError:
-            pass
+            if ok:
+                rnd.opened[uid] = time.monotonic()  # timer mulai setelah soal tampil
 
+        # soal langsung muncul privat di pesan masing-masing pemain
+        await asyncio.gather(*(deliver(uid) for uid in players))
+        rnd.expected = set(rnd.opened)
+        rnd.check_done()
+
+        if rnd.expected:
+            try:
+                await asyncio.wait_for(
+                    rnd.done.wait(), timeout=config.QUESTION_TIME + 3
+                )
+            except asyncio.TimeoutError:
+                pass
         rnd.closed = True
-        view.stop()
 
         if game.cancelled:
-            await msg.edit(view=None)
+            await asyncio.gather(*(
+                endpoints[uid].show(content="Kuis dihentikan.", embed=None, view=None)
+                for uid in players
+            ))
             break
 
         for uid, p in players.items():
@@ -309,13 +357,18 @@ async def run_game(channel, game, participants, soal_list):
                 p.score += pts
                 p.correct += 1
 
-        await msg.edit(embed=rnd.result_embed(), view=None)
+        # hasil lengkap ronde, tetap privat per pemain
+        result = rnd.result_embed()
+        await asyncio.gather(*(
+            endpoints[uid].show(content=None, embed=result, view=None)
+            for uid in players
+        ))
         if i < total:
             await asyncio.sleep(config.BETWEEN_ROUNDS)
 
     game.round = None
 
-    # hasil akhir
+    # hasil akhir (publik)
     ranked = sorted(players.values(), key=lambda p: p.score, reverse=True)
     if game.cancelled:
         title, color = "Kuis dihentikan", discord.Color.orange()
@@ -336,7 +389,8 @@ async def run_game(channel, game, participants, soal_list):
         await record_results(channel.guild.id, players, matkul)
 
 
-async def _start_quiz(channel, host, matkul, paket, jumlah, invited, send_error, send_initial):
+async def _start_quiz(channel, host, matkul, paket, jumlah, invited, send_error, send_initial,
+                      host_interaction=None):
     if channel.id in games:
         await send_error("Masih ada kuis yang berjalan di channel ini.")
         return
@@ -363,31 +417,50 @@ async def _start_quiz(channel, host, matkul, paket, jumlah, invited, send_error,
     busy_users.update(m.id for m in everyone)
 
     try:
-        participants = [host]
+        # versi slash tanpa lawan tidak perlu undangan; versi !pq selalu butuh satu klik
+        # supaya host punya pesan privat (prefix command tidak punya interaction)
+        need_invite = bool(invited) or host_interaction is None
 
-        if invited:
-            invite = InviteView(host, invited)
+        if need_invite:
+            invite = InviteView(host, invited, host_interaction is not None)
             invite.message = await send_initial(embed=invite.embed(), view=invite)
+            if host_interaction is not None:
+                invite.endpoints[host.id] = await make_endpoint(host_interaction)
+
             await invite.done.wait()
             invite.stop()
             await invite.message.edit(view=None)
-            participants += list(invite.accepted.values())
 
-            if len(participants) < 2:
+            participants = [
+                m for uid, m in invite.accepted.items() if uid in invite.endpoints
+            ]
+            if host.id not in invite.endpoints:
+                await channel.send("Kuis dibatalkan.")
+                return
+            participants.sort(key=lambda m: m.id != host.id)  # host pertama
+            if invited and len(participants) < 2:
                 await channel.send("Tidak ada yang menerima undangan, kuis dibatalkan.")
                 return
+            endpoints = invite.endpoints
+        else:
+            participants = [host]
+            endpoints = None  # dibuat setelah pesan publik terkirim
 
         if game.cancelled:
             return
 
         names = ", ".join(m.display_name for m in participants)
-        start_text = f"🎮 Kuis dimulai! **{len(soal_list)}** soal. Pemain: {names}"
-        if invited:
+        start_text = (
+            f"🎮 Kuis dimulai! **{len(soal_list)}** soal. Pemain: {names}\n"
+            "Soal dikirim privat ke masing-masing pemain."
+        )
+        if need_invite:
             await channel.send(start_text)
         else:
             await send_initial(content=start_text)
+            endpoints = {host.id: await make_endpoint(host_interaction)}
 
-        await run_game(channel, game, participants, soal_list)
+        await run_game(channel, game, participants, endpoints, soal_list)
     finally:
         games.pop(channel.id, None)
         busy_users.difference_update(m.id for m in everyone)
@@ -489,6 +562,7 @@ def setup(bot):
             invited,
             send_error=send_error,
             send_initial=send_initial,
+            host_interaction=interaction,
         )
 
     play_slash.autocomplete("matkul")(utils.matkul_autocomplete)
