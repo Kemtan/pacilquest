@@ -1,5 +1,5 @@
 import asyncio
-from typing import Literal, Optional
+from typing import Optional
 import discord
 from discord import app_commands
 from discord.ext import commands
@@ -63,78 +63,86 @@ async def _build_soaltree_embed():
     )
 
 
-def setup(bot):
-    # !pq addsoal <matkul> | <paket> | <nomor> | <pertanyaan> | <A> | <B> | <C> | <D> | <A/B/C/D>
-    # <nomor> boleh dikosongkan atau "auto" -> otomatis nomor berikutnya
-    @bot.command()
-    @commands.guild_only()
-    @commands.has_permissions(administrator=True)
-    async def addsoal(ctx, *, args=None):
-        if not args or args.count("|") != 8:
-            await ctx.send(
-                "Format salah. Pakai:\n"
-                "`!pq addsoal <matkul> | <paket> | <nomor> | <pertanyaan> | <opsi A> | <opsi B> | <opsi C> | <opsi D> | <A/B/C/D>`\n"
-                "Contoh: `!pq addsoal DDP | UAS 2023 | 1 | Fungsi untuk mencetak di Python? | print | echo | printf | cout | A`\n"
-                "Nomor boleh dikosongkan (atau `auto`) untuk nomor otomatis."
+class SoalModal(discord.ui.Modal):
+    """Form pop-up untuk menambah soal. Matkul/paket/nomor dikirim dari slash command."""
+
+    def __init__(self, matkul: str, paket: str, nomor: Optional[int]):
+        super().__init__(title=f"Soal: {matkul} › {paket}"[:45])
+        self.matkul = matkul
+        self.paket = paket
+        self.nomor = nomor
+
+        self.pertanyaan = discord.ui.TextInput(
+            label="Pertanyaan",
+            style=discord.TextStyle.paragraph,
+            max_length=1500,
+            placeholder="Fungsi untuk mencetak di Python?",
+        )
+        self.opsi = discord.ui.TextInput(
+            label="Opsi A-D (satu per baris)",
+            style=discord.TextStyle.paragraph,
+            max_length=800,
+            placeholder="print\necho\nprintf\ncout",
+        )
+        self.jawaban = discord.ui.TextInput(
+            label="Kunci jawaban (A/B/C/D)",
+            min_length=1,
+            max_length=1,
+            placeholder="A",
+        )
+        for item in (self.pertanyaan, self.opsi, self.jawaban):
+            self.add_item(item)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        baris = [b.strip() for b in self.opsi.value.splitlines() if b.strip()]
+        if len(baris) != 4:
+            await interaction.response.send_message(
+                f"❌ Harus ada tepat 4 opsi (satu per baris), kamu mengisi {len(baris)}.",
+                ephemeral=True,
             )
             return
 
-        parts = [p.strip() for p in args.split("|")]
-        matkul, paket, nomor_raw, pertanyaan = parts[0], parts[1], parts[2], parts[3]
-        opsi = {"A": parts[4], "B": parts[5], "C": parts[6], "D": parts[7]}
-        jawaban = parts[8].upper()
-
-        if nomor_raw == "" or nomor_raw.lower() == "auto":
-            nomor = None
-        else:
-            try:
-                nomor = int(nomor_raw)
-            except ValueError:
-                nomor = 0
-
-        # hapus pesan admin biar jawaban tidak bocor di chat
-        try:
-            await ctx.message.delete()
-        except (discord.Forbidden, discord.NotFound):
-            pass
-
+        opsi = dict(zip("ABCD", baris))
         _, msg = await _simpan_soal(
-            matkul, paket, nomor, pertanyaan, opsi, jawaban, ctx.author
+            self.matkul, self.paket, self.nomor,
+            self.pertanyaan.value, opsi, self.jawaban.value, interaction.user,
         )
-        await ctx.send(msg)
+        await interaction.response.send_message(msg, ephemeral=True)
 
-    @bot.tree.command(name="addsoal", description="Tambah soal baru ke bank soal.")
+    async def on_error(self, interaction: discord.Interaction, error: Exception):
+        msg = "❌ Terjadi kesalahan saat menyimpan soal."
+        if interaction.response.is_done():
+            await interaction.followup.send(msg, ephemeral=True)
+        else:
+            await interaction.response.send_message(msg, ephemeral=True)
+
+
+def setup(bot):
+    # /addsoal -> pilih matkul/paket (autocomplete), lalu isi soal lewat form pop-up
+    @bot.tree.command(
+        name="addsoal",
+        description="Tambah soal baru ke bank soal (form pop-up).",
+    )
     @app_commands.guild_only()
     @app_commands.default_permissions(administrator=True)
     @app_commands.checks.has_permissions(administrator=True)
     @app_commands.describe(
         matkul="Nama mata kuliah (misal: DDP)",
         paket="Nama paket soal (misal: UAS 2023)",
-        pertanyaan="Teks pertanyaan",
-        opsi_a="Pilihan A",
-        opsi_b="Pilihan B",
-        opsi_c="Pilihan C",
-        opsi_d="Pilihan D",
-        jawaban="Kunci jawaban benar (A/B/C/D)",
         nomor="Nomor soal (kosongkan untuk otomatis nomor berikutnya)",
     )
     async def addsoal_slash(
         interaction: discord.Interaction,
         matkul: str,
         paket: str,
-        pertanyaan: str,
-        opsi_a: str,
-        opsi_b: str,
-        opsi_c: str,
-        opsi_d: str,
-        jawaban: Literal["A", "B", "C", "D"],
         nomor: Optional[app_commands.Range[int, 1]] = None,
     ):
-        opsi = {"A": opsi_a, "B": opsi_b, "C": opsi_c, "D": opsi_d}
-        _, msg = await _simpan_soal(
-            matkul, paket, nomor, pertanyaan, opsi, jawaban, interaction.user
-        )
-        await interaction.response.send_message(msg, ephemeral=True)
+        if not matkul.strip() or not paket.strip():
+            await interaction.response.send_message(
+                "❌ Matkul dan paket tidak boleh kosong.", ephemeral=True
+            )
+            return
+        await interaction.response.send_modal(SoalModal(matkul.strip(), paket.strip(), nomor))
 
     addsoal_slash.autocomplete("matkul")(utils.matkul_autocomplete)
     addsoal_slash.autocomplete("paket")(utils.make_paket_autocomplete(include_all=False))
