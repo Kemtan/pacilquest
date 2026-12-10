@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import random
 import re
 import time
@@ -13,6 +14,8 @@ import db
 import leaderboard
 import scoring
 import utils
+
+log = logging.getLogger(__name__)
 
 LETTERS = "ABCD"
 MENTION_RE = re.compile(r"<@[!&]?\d+>")
@@ -64,26 +67,30 @@ class Endpoint:
     def __init__(self, interaction, message):
         self.interaction = interaction
         self.message = message
+        self.last_error = None
 
     async def show(self, **kwargs):
         """Ganti isi pesan. Kalau pesan sudah ditutup pemain, kirim pesan privat baru."""
         try:
             self.message = await self.message.edit(**kwargs)
             return True
-        except discord.HTTPException:
-            pass
+        except Exception as e:
+            log.warning("edit pesan privat gagal: %r", e)
+            self.last_error = e
         try:
             fresh = {k: v for k, v in kwargs.items() if v is not None}
             self.message = await self.interaction.followup.send(
                 ephemeral=True, wait=True, **fresh
             )
             return True
-        except discord.HTTPException:
+        except Exception as e:
+            log.error("kirim pesan privat baru gagal: %r", e)
+            self.last_error = e
             return False  # token habis (15 menit) atau pesan tidak bisa dikirim
 
 
-async def make_endpoint(interaction):
-    msg = await interaction.followup.send(WAIT_TEXT, ephemeral=True, wait=True)
+async def make_endpoint(interaction, text=WAIT_TEXT):
+    msg = await interaction.followup.send(text, ephemeral=True, wait=True)
     return Endpoint(interaction, msg)
 
 
@@ -119,7 +126,8 @@ class InviteView(discord.ui.View):
 
         if self.invited:
             title = "Undangan Versus Quiz"
-            intro = f"{self.host.mention} mengajak kamu main!"
+            intro = (f"{self.host.mention} mengajak kamu main!\n"
+                     "Semua pemain (termasuk host) tekan **Terima** untuk mulai.")
         else:
             title = "Latihan Solo"
             intro = f"{self.host.mention} siap latihan sendiri. Tekan **Terima** untuk mulai."
@@ -314,6 +322,7 @@ def standings_text(players):
 async def run_game(channel, game, participants, endpoints, soal_list):
     players = {m.id: Player(m) for m in participants}
     total = len(soal_list)
+    warned = False
 
     for i, soal in enumerate(soal_list, 1):
         if game.cancelled:
@@ -322,24 +331,36 @@ async def run_game(channel, game, participants, endpoints, soal_list):
         rnd = Round(soal, players, i, total)
         game.round = rnd
 
+        # satu titik awal untuk semua: countdown di Discord, batas jawab, dan penutupan ronde
+        # memakai waktu yang sama, jadi timer tidak lewat dari 0 sebelum ronde ditutup
+        round_start = time.monotonic()
+        wall_start = time.time()
+
         async def deliver(uid):
-            rnd.opened_wall[uid] = time.time()
+            rnd.opened_wall[uid] = wall_start
             ok = await endpoints[uid].show(
                 content=None, embed=rnd.question_embed(uid), view=AnswerView(rnd)
             )
             if ok:
-                rnd.opened[uid] = time.monotonic()  # timer mulai setelah soal tampil
+                rnd.opened[uid] = round_start
 
         # soal langsung muncul privat di pesan masing-masing pemain
         await asyncio.gather(*(deliver(uid) for uid in players))
         rnd.expected = set(rnd.opened)
         rnd.check_done()
 
+        failed = [uid for uid in players if uid not in rnd.opened]
+        if failed and not warned:
+            warned = True
+            detail = "; ".join(
+                f"{players[u].member.display_name} ({endpoints[u].last_error!r})" for u in failed
+            )
+            await channel.send(f"⚠️ Soal gagal dikirim ke: {detail}")
+
         if rnd.expected:
+            remaining = config.QUESTION_TIME + 0.5 - (time.monotonic() - round_start)
             try:
-                await asyncio.wait_for(
-                    rnd.done.wait(), timeout=config.QUESTION_TIME + 3
-                )
+                await asyncio.wait_for(rnd.done.wait(), timeout=max(0, remaining))
             except asyncio.TimeoutError:
                 pass
         rnd.closed = True
@@ -422,10 +443,10 @@ async def _start_quiz(channel, host, matkul, paket, jumlah, invited, send_error,
         need_invite = bool(invited) or host_interaction is None
 
         if need_invite:
-            invite = InviteView(host, invited, host_interaction is not None)
+            # Semua pemain (termasuk host) menekan Terima: pesan privat hanya bisa dikirim
+            # lewat interaction yang masih baru, jadi tiap pemain butuh klik sendiri.
+            invite = InviteView(host, invited, host_has_interaction=False)
             invite.message = await send_initial(embed=invite.embed(), view=invite)
-            if host_interaction is not None:
-                invite.endpoints[host.id] = await make_endpoint(host_interaction)
 
             await invite.done.wait()
             invite.stop()
