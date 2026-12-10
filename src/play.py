@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import math
 import random
 import re
 import time
@@ -112,6 +113,8 @@ class InviteView(discord.ui.View):
         self.done = asyncio.Event()
         self.message = None
         self.expires = int(time.time()) + config.INVITE_TIMEOUT
+        self.state = "pending"   # pending -> running -> ended, atau pending -> ended (batal)
+        self.ended_at = None
 
     def embed(self):
         lines = []
@@ -132,12 +135,19 @@ class InviteView(discord.ui.View):
             title = "Latihan Solo"
             intro = f"{self.host.mention} siap latihan sendiri. Tekan **Terima** untuk mulai."
 
+        if self.state == "pending":
+            footer = f"\nBerakhir <t:{self.expires}:R>"      # "dalam x detik"
+        elif self.state == "ended" and self.ended_at:
+            footer = f"\nBerakhir <t:{self.ended_at}:R>"     # "x detik yang lalu"
+        else:
+            footer = ""                                       # kuis sedang berjalan
+
         return discord.Embed(
             title=title,
             description=(
                 f"{intro}\n\n"
                 + "\n".join(lines)
-                + f"\nBerakhir <t:{self.expires}:R>"
+                + footer
             ),
             color=discord.Color.blurple(),
         )
@@ -163,13 +173,39 @@ class InviteView(discord.ui.View):
             self.accepted.pop(uid, None)
             self.endpoints.pop(uid, None)
 
-        finished = self.required <= (set(self.accepted) | self.declined)
         await interaction.response.edit_message(embed=self.embed())
 
         if accept:
             # pesan privat pertama: nanti diedit jadi soal
-            self.endpoints[uid] = await make_endpoint(interaction)
-        if finished:
+            try:
+                endpoint = await make_endpoint(interaction)
+            except Exception as e:
+                log.error("gagal membuat pesan privat untuk %s: %r", uid, e)
+                endpoint = None
+            if uid in self.accepted:          # bisa saja dia sudah menolak sambil menunggu
+                if endpoint is not None:
+                    self.endpoints[uid] = endpoint
+                else:
+                    self.accepted.pop(uid, None)
+                    self.declined.add(uid)
+
+        # cek SETELAH pesan privat dibuat, supaya pemain yang baru menekan Terima
+        # tidak ikut terbuang karena orang lain menolak di waktu yang hampir sama
+        self._check_finished()
+
+    def _check_finished(self):
+        if self.done.is_set():
+            return
+        # host menolak -> batal
+        if self.host.id in self.declined:
+            self.done.set()
+            return
+        # semua lawan menolak -> batal (tidak perlu menunggu host)
+        if self.invited and set(self.invited) <= self.declined:
+            self.done.set()
+            return
+        # semua sudah merespons, dan yang menerima sudah punya pesan privat
+        if self.required <= (set(self.endpoints) | self.declined):
             self.done.set()
 
     @discord.ui.button(label="Terima", style=discord.ButtonStyle.success)
@@ -183,6 +219,16 @@ class InviteView(discord.ui.View):
     async def on_timeout(self):
         self.done.set()
 
+    async def set_state(self, state):
+        """Perbarui baris 'Berakhir' di pesan undangan (dan hapus tombol)."""
+        self.state = state
+        if state == "ended":
+            self.ended_at = int(time.time())
+        try:
+            await self.message.edit(embed=self.embed(), view=None)
+        except Exception as e:
+            log.warning("edit pesan undangan gagal: %r", e)
+
 
 # ---------- satu ronde ----------
 class Round:
@@ -195,6 +241,8 @@ class Round:
         self.opened_wall = {}           # user_id -> epoch (untuk countdown Discord)
         self.answers = {}               # user_id -> (huruf | None, poin)
         self.expected = None            # user_id yang soalnya berhasil terkirim
+        self.deadline = None            # epoch (detik bulat) saat waktu habis, sama untuk semua
+        self.time_limit = config.QUESTION_TIME  # detik dari awal ronde sampai deadline
         self.closed = False
         self.done = asyncio.Event()
 
@@ -209,7 +257,7 @@ class Round:
 
     def question_embed(self, uid):
         s = self.soal
-        deadline = int(self.opened_wall[uid] + config.QUESTION_TIME)
+        deadline = self.deadline
         options = "\n".join(
             f"**{l}.** {s['opsi_' + l.lower()]}" for l in LETTERS
         )
@@ -251,11 +299,13 @@ class Round:
             return
 
         elapsed = time.monotonic() - self.opened[uid]
-        if self.closed or elapsed > config.QUESTION_TIME + 0.5:
+        if self.closed or elapsed > self.time_limit:
             self.answers[uid] = (None, 0)
         else:
             pts = scoring.hitung_poin(
-                letter == self.soal["jawaban"], elapsed, config.QUESTION_TIME
+                letter == self.soal["jawaban"],
+                min(elapsed, config.QUESTION_TIME),
+                config.QUESTION_TIME,
             )
             self.answers[uid] = (letter, pts)
 
@@ -335,6 +385,10 @@ async def run_game(channel, game, participants, endpoints, soal_list):
         # memakai waktu yang sama, jadi timer tidak lewat dari 0 sebelum ronde ditutup
         round_start = time.monotonic()
         wall_start = time.time()
+        # Discord hanya menerima timestamp detik bulat. Dibulatkan ke ATAS lalu ronde ditutup
+        # tepat di detik itu, supaya countdown berhenti di 0 (bukan "1 detik yang lalu").
+        rnd.deadline = math.ceil(wall_start + config.QUESTION_TIME)
+        rnd.time_limit = rnd.deadline - wall_start
 
         async def deliver(uid):
             rnd.opened_wall[uid] = wall_start
@@ -358,7 +412,7 @@ async def run_game(channel, game, participants, endpoints, soal_list):
             await channel.send(f"⚠️ Soal gagal dikirim ke: {detail}")
 
         if rnd.expected:
-            remaining = config.QUESTION_TIME + 0.5 - (time.monotonic() - round_start)
+            remaining = rnd.time_limit - (time.monotonic() - round_start)
             try:
                 await asyncio.wait_for(rnd.done.wait(), timeout=max(0, remaining))
             except asyncio.TimeoutError:
@@ -436,6 +490,7 @@ async def _start_quiz(channel, host, matkul, paket, jumlah, invited, send_error,
     game = Game(host.id)
     games[channel.id] = game
     busy_users.update(m.id for m in everyone)
+    invite = None
 
     try:
         # versi slash tanpa lawan tidak perlu undangan; versi !pq selalu butuh satu klik
@@ -450,7 +505,6 @@ async def _start_quiz(channel, host, matkul, paket, jumlah, invited, send_error,
 
             await invite.done.wait()
             invite.stop()
-            await invite.message.edit(view=None)
 
             participants = [
                 m for uid, m in invite.accepted.items() if uid in invite.endpoints
@@ -470,6 +524,10 @@ async def _start_quiz(channel, host, matkul, paket, jumlah, invited, send_error,
         if game.cancelled:
             return
 
+        if invite:
+            # diterima: sembunyikan "Berakhir" sampai kuis selesai
+            await invite.set_state("running")
+
         names = ", ".join(m.display_name for m in participants)
         start_text = (
             f"🎮 Kuis dimulai! **{len(soal_list)}** soal. Pemain: {names}\n"
@@ -483,6 +541,9 @@ async def _start_quiz(channel, host, matkul, paket, jumlah, invited, send_error,
 
         await run_game(channel, game, participants, endpoints, soal_list)
     finally:
+        if invite and invite.message and invite.state != "ended":
+            # ditolak / dibatalkan / kuis selesai -> "Berakhir x detik yang lalu"
+            await invite.set_state("ended")
         games.pop(channel.id, None)
         busy_users.difference_update(m.id for m in everyone)
 
